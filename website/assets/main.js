@@ -30,14 +30,15 @@
       if (!form.checkValidity()) { form.reportValidity(); return; }
       var d = new FormData(form);
       var text = [
-        "Bewertungsanfrage über grenz-co.de",
+        "Anfrage über grenz-co.de",
         "",
+        "Anliegen: " + d.get("anliegen"),
         "Objektart: " + d.get("objektart"),
         "Ort: " + d.get("ort"),
         "Name: " + d.get("name"),
         "Telefon: " + d.get("telefon"),
       ].join("\n");
-      window.location.href = "mailto:info@grenz-co.de?subject=" + encodeURIComponent("Bewertungsanfrage " + d.get("objektart") + ", " + d.get("ort")) + "&body=" + encodeURIComponent(text);
+      window.location.href = "mailto:info@grenz-co.de?subject=" + encodeURIComponent(d.get("anliegen") + ": " + d.get("objektart") + ", " + d.get("ort")) + "&body=" + encodeURIComponent(text);
       form.classList.add("sent");
     });
   }
