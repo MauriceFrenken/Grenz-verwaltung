@@ -493,15 +493,23 @@ function JahresZiele({
                 ? "Ziele gelten für das ganze Unternehmen."
                 : "Vorgeschlagene Ziele. Zum Ändern muss die Migration „unternehmensziele“ eingespielt sein."}
             </span>
-            <Button
-              variant="outline"
-              size="sm"
-              disabled={!ziele.tabelle}
-              onClick={() => setBearbeiten(true)}
-            >
-              <Target className="size-4" strokeWidth={1.5} />
-              Ziele pflegen
-            </Button>
+            <div className="flex gap-2">
+              <Button variant="ghost" size="sm" asChild>
+                <Link to="/ziele" search={{ tab: "okr" }}>
+                  OKR & Abgleich
+                  <ArrowRight className="size-4" strokeWidth={1.5} />
+                </Link>
+              </Button>
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={!ziele.tabelle}
+                onClick={() => setBearbeiten(true)}
+              >
+                <Target className="size-4" strokeWidth={1.5} />
+                Ziele pflegen
+              </Button>
+            </div>
           </div>
           <ZieleDialog
             offen={bearbeiten}

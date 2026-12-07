@@ -21,6 +21,7 @@ import { Route as InvestorenRouteImport } from './routes/investoren'
 import { Route as KennzahlenRouteImport } from './routes/kennzahlen'
 import { Route as PasswortZuruecksetzenRouteImport } from './routes/passwort-zuruecksetzen'
 import { Route as SitemapDotxmlRouteImport } from './routes/sitemap[.]xml'
+import { Route as ZieleRouteImport } from './routes/ziele'
 import { Route as AkquiseIndexRouteImport } from './routes/akquise.index'
 import { Route as AkquiseReiterRouteImport } from './routes/akquise.$reiter'
 import { Route as EinstellungenIndexRouteImport } from './routes/einstellungen.index'
@@ -119,6 +120,11 @@ const PasswortZuruecksetzenRoute = PasswortZuruecksetzenRouteImport.update({
 const SitemapDotxmlRoute = SitemapDotxmlRouteImport.update({
   id: '/sitemap.xml',
   path: '/sitemap.xml',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ZieleRoute = ZieleRouteImport.update({
+  id: '/ziele',
+  path: '/ziele',
   getParentRoute: () => rootRouteImport,
 } as any)
 const AkquiseIndexRoute = AkquiseIndexRouteImport.update({
@@ -335,6 +341,7 @@ export interface FileRoutesByFullPath {
   '/kennzahlen': typeof KennzahlenRoute
   '/passwort-zuruecksetzen': typeof PasswortZuruecksetzenRoute
   '/sitemap.xml': typeof SitemapDotxmlRoute
+  '/ziele': typeof ZieleRoute
   '/akquise/$reiter': typeof AkquiseReiterRoute
   '/einstellungen/audit': typeof EinstellungenAuditRoute
   '/einstellungen/benutzer': typeof EinstellungenBenutzerRoute
@@ -386,6 +393,7 @@ export interface FileRoutesByTo {
   '/kennzahlen': typeof KennzahlenRoute
   '/passwort-zuruecksetzen': typeof PasswortZuruecksetzenRoute
   '/sitemap.xml': typeof SitemapDotxmlRoute
+  '/ziele': typeof ZieleRoute
   '/akquise/$reiter': typeof AkquiseReiterRoute
   '/einstellungen/audit': typeof EinstellungenAuditRoute
   '/einstellungen/benutzer': typeof EinstellungenBenutzerRoute
@@ -439,6 +447,7 @@ export interface FileRoutesById {
   '/kennzahlen': typeof KennzahlenRoute
   '/passwort-zuruecksetzen': typeof PasswortZuruecksetzenRoute
   '/sitemap.xml': typeof SitemapDotxmlRoute
+  '/ziele': typeof ZieleRoute
   '/akquise/$reiter': typeof AkquiseReiterRoute
   '/einstellungen/audit': typeof EinstellungenAuditRoute
   '/einstellungen/benutzer': typeof EinstellungenBenutzerRoute
@@ -494,6 +503,7 @@ export interface FileRouteTypes {
     | '/kennzahlen'
     | '/passwort-zuruecksetzen'
     | '/sitemap.xml'
+    | '/ziele'
     | '/akquise/$reiter'
     | '/einstellungen/audit'
     | '/einstellungen/benutzer'
@@ -545,6 +555,7 @@ export interface FileRouteTypes {
     | '/kennzahlen'
     | '/passwort-zuruecksetzen'
     | '/sitemap.xml'
+    | '/ziele'
     | '/akquise/$reiter'
     | '/einstellungen/audit'
     | '/einstellungen/benutzer'
@@ -597,6 +608,7 @@ export interface FileRouteTypes {
     | '/kennzahlen'
     | '/passwort-zuruecksetzen'
     | '/sitemap.xml'
+    | '/ziele'
     | '/akquise/$reiter'
     | '/einstellungen/audit'
     | '/einstellungen/benutzer'
@@ -651,6 +663,7 @@ export interface RootRouteChildren {
   KennzahlenRoute: typeof KennzahlenRoute
   PasswortZuruecksetzenRoute: typeof PasswortZuruecksetzenRoute
   SitemapDotxmlRoute: typeof SitemapDotxmlRoute
+  ZieleRoute: typeof ZieleRoute
   AkquiseReiterRoute: typeof AkquiseReiterRoute
   MandatePipelineRoute: typeof MandatePipelineRoute
   MicrosoftCallbackRoute: typeof MicrosoftCallbackRoute
@@ -766,6 +779,13 @@ declare module '@tanstack/react-router' {
       path: '/sitemap.xml'
       fullPath: '/sitemap.xml'
       preLoaderRoute: typeof SitemapDotxmlRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/ziele': {
+      id: '/ziele'
+      path: '/ziele'
+      fullPath: '/ziele'
+      preLoaderRoute: typeof ZieleRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/akquise/': {
@@ -1106,6 +1126,7 @@ const rootRouteChildren: RootRouteChildren = {
   KennzahlenRoute: KennzahlenRoute,
   PasswortZuruecksetzenRoute: PasswortZuruecksetzenRoute,
   SitemapDotxmlRoute: SitemapDotxmlRoute,
+  ZieleRoute: ZieleRoute,
   AkquiseReiterRoute: AkquiseReiterRoute,
   MandatePipelineRoute: MandatePipelineRoute,
   MicrosoftCallbackRoute: MicrosoftCallbackRoute,
