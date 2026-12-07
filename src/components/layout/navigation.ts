@@ -7,6 +7,7 @@ import {
   Radar,
   Settings,
   Sparkles,
+  Target,
   Users,
   type LucideIcon,
 } from "lucide-react";
@@ -44,6 +45,7 @@ export const NAVIGATION: NavSection[] = [
     items: [
       { to: "/", label: "Übersicht", icon: LayoutDashboard },
       { to: "/kennzahlen", label: "Kennzahlen", icon: ChartColumn },
+      { to: "/ziele", label: "Ziele & OKR", icon: Target },
     ],
   },
   {
