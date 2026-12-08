@@ -195,6 +195,13 @@ export function OkrReiter({
         </div>
       </div>
 
+      {okr.speicher === "datei" ? (
+        <p className="text-xs text-text-muted print:hidden">
+          Gespeichert wird vorerst im Dokumentenspeicher der App. Sobald die
+          OKR-Tabellen angelegt sind, übernimmt die App alles automatisch.
+        </p>
+      ) : null}
+
       {okr.objectives.length === 0 ? (
         <div className="flex flex-col items-start gap-3 border border-dashed border-hairline bg-surface p-6 text-sm">
           <p className="text-heading">
