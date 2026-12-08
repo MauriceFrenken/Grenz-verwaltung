@@ -115,6 +115,8 @@ export type OkrDto = {
   jahr: number;
   /** false, solange die Migration 20261207100000_okr fehlt. */
   tabelle: boolean;
+  /** „datei“: Ersatzspeicher im Storage, solange die Tabellen fehlen. */
+  speicher: "tabelle" | "datei";
   objectives: Objective[];
   rueckblick: Rueckblick | null;
 };

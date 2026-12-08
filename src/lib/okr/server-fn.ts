@@ -10,6 +10,19 @@ import {
 import { STANDARD_ZIELE } from "@/lib/ziele/typen";
 
 import {
+  dateiAusText,
+  jahrVonObjective,
+  keyResultAendern,
+  keyResultEntfernen,
+  keyResultSetzen,
+  objectiveEntfernen,
+  objectiveSetzen,
+  objectivesDesJahres,
+  OKR_DATEI_BUCKET,
+  OKR_DATEI_PFAD,
+  type OkrDatei,
+} from "./datei";
+import {
   alsJahresziel,
   istOkrAutomatik,
   istOkrEinheit,
@@ -35,6 +48,121 @@ function fehlt(message: string): boolean {
 function pruefe(r: { error: { message: string } | null }): void {
   if (r.error)
     throw new Error(fehlt(r.error.message) ? FEHLT_HINWEIS : r.error.message);
+}
+
+type Admin = ReturnType<typeof createServiceRoleClient>;
+
+/** true, wenn die Tabellen okr_* angelegt sind; sonst arbeitet OKR mit der JSON-Datei. */
+async function tabellenDa(admin: Admin): Promise<boolean> {
+  const r = await admin.from("okr_objectives").select("id").limit(1);
+  if (!r.error) return true;
+  if (fehlt(r.error.message)) return false;
+  throw new Error(r.error.message);
+}
+
+async function dateiLaden(admin: Admin): Promise<OkrDatei | null> {
+  const r = await admin.storage.from(OKR_DATEI_BUCKET).download(OKR_DATEI_PFAD);
+  if (r.error || !r.data) return null;
+  return dateiAusText(await r.data.text());
+}
+
+async function dateiSpeichern(admin: Admin, d: OkrDatei): Promise<void> {
+  const r = await admin.storage
+    .from(OKR_DATEI_BUCKET)
+    .upload(OKR_DATEI_PFAD, JSON.stringify(d), {
+      upsert: true,
+      contentType: "application/json",
+    });
+  if (r.error)
+    throw new Error(`OKR konnten nicht gespeichert werden: ${r.error.message}`);
+}
+
+/** Datei laden, ändern, speichern (Ersatzspeicher ohne Tabellen). */
+async function dateiAendern(
+  admin: Admin,
+  aendern: (d: OkrDatei) => OkrDatei,
+): Promise<OkrDatei> {
+  const neu = aendern((await dateiLaden(admin)) ?? dateiAusText(null));
+  await dateiSpeichern(admin, neu);
+  return neu;
+}
+
+/** Inhalt der Ersatzdatei einmalig in die Tabellen übernehmen, danach Datei umbenennen. */
+async function dateiUebernehmen(admin: Admin): Promise<void> {
+  const d = await dateiLaden(admin);
+  if (!d) return;
+  if (d.objectives.length) {
+    pruefe(
+      await admin.from("okr_objectives").upsert(
+        d.objectives.map((o) => ({
+          id: o.id,
+          jahr: o.jahr,
+          titel: o.titel,
+          beschreibung: o.beschreibung,
+          verantwortlich: o.verantwortlich,
+          themenfeld: o.themenfeld,
+          reihenfolge: o.reihenfolge,
+        })),
+      ),
+    );
+    const krs = d.objectives.flatMap((o) => o.keyResults);
+    if (krs.length)
+      pruefe(
+        await admin.from("okr_key_results").upsert(
+          krs.map((k) => ({
+            id: k.id,
+            objective_id: k.objectiveId,
+            titel: k.titel,
+            einheit: k.einheit,
+            automatik: k.automatik,
+            startwert: k.startwert,
+            zielwert: k.zielwert,
+            istwert: k.istwert,
+            quartalsziele: k.quartalsziele,
+            verantwortlich: k.verantwortlich,
+            konfidenz: k.konfidenz,
+            notiz: k.notiz,
+            reihenfolge: k.reihenfolge,
+          })),
+        ),
+      );
+  }
+  const rueck = Object.entries(d.rueckblick);
+  if (rueck.length)
+    pruefe(
+      await admin.from("okr_rueckblick").upsert(
+        rueck.map(([jahr, r]) => ({
+          jahr: Number(jahr),
+          gut: r.gut || null,
+          schlecht: r.schlecht || null,
+          konsequenzen: r.konsequenzen || null,
+        })),
+      ),
+    );
+  await admin.storage
+    .from(OKR_DATEI_BUCKET)
+    .move(OKR_DATEI_PFAD, `okr/uebernommen-${Date.now()}.json`);
+}
+
+/** Automatisch gemessene Jahresziele gleich in die Übersicht übernehmen. */
+async function jahreszielUebernehmen(
+  admin: Admin,
+  jahr: number,
+  automatik: string | null,
+  zielwert: number,
+  userId: string,
+): Promise<void> {
+  const kennzahl = alsJahresziel(
+    automatik as Parameters<typeof alsJahresziel>[0],
+  );
+  if (!kennzahl) return;
+  await admin.from("unternehmensziele").upsert({
+    jahr,
+    kennzahl,
+    zielwert,
+    gesetzt_von: userId === "cron" ? null : userId,
+    gesetzt_am: new Date().toISOString(),
+  });
 }
 
 function jahrAus(wert: unknown): number {
@@ -91,6 +219,17 @@ export const okrLadenFn = createServerFn({ method: "POST" })
   .handler(async ({ data }): Promise<OkrDto> => {
     await pruefeAufrufer(data.supabaseAccessToken);
     const admin = createServiceRoleClient();
+    if (!(await tabellenDa(admin))) {
+      const d = (await dateiLaden(admin)) ?? dateiAusText(null);
+      return {
+        jahr: data.jahr,
+        tabelle: true,
+        speicher: "datei",
+        objectives: objectivesDesJahres(d, data.jahr),
+        rueckblick: d.rueckblick[String(data.jahr)] ?? null,
+      };
+    }
+    await dateiUebernehmen(admin);
     const [obj, rueck] = await Promise.all([
       admin
         .from("okr_objectives")
@@ -111,6 +250,7 @@ export const okrLadenFn = createServerFn({ method: "POST" })
         return {
           jahr: data.jahr,
           tabelle: false,
+          speicher: "tabelle",
           objectives: [],
           rueckblick: null,
         };
@@ -147,6 +287,7 @@ export const okrLadenFn = createServerFn({ method: "POST" })
     return {
       jahr: data.jahr,
       tabelle: true,
+      speicher: "tabelle",
       objectives,
       rueckblick: r
         ? {
@@ -191,6 +332,25 @@ export const objectiveSpeichernFn = createServerFn({ method: "POST" })
       "schreiben",
     );
     const admin = createServiceRoleClient();
+    if (!(await tabellenDa(admin))) {
+      const id = data.id ?? crypto.randomUUID();
+      await dateiAendern(admin, (d) =>
+        objectiveSetzen(d, {
+          id,
+          jahr: data.id
+            ? (jahrVonObjective(d, data.id) ?? data.jahr)
+            : data.jahr,
+          titel: data.titel,
+          beschreibung: data.beschreibung,
+          verantwortlich: data.verantwortlich,
+          themenfeld: data.themenfeld,
+          ...(data.reihenfolge != null
+            ? { reihenfolge: data.reihenfolge }
+            : {}),
+        }),
+      );
+      return { id };
+    }
     const felder = {
       titel: data.titel,
       beschreibung: data.beschreibung,
@@ -239,10 +399,12 @@ export const objectiveLoeschenFn = createServerFn({ method: "POST" })
   })
   .handler(async ({ data }): Promise<{ ok: true }> => {
     await pruefeAufrufer(data.supabaseAccessToken, "schreiben");
-    const r = await createServiceRoleClient()
-      .from("okr_objectives")
-      .delete()
-      .eq("id", data.id);
+    const admin = createServiceRoleClient();
+    if (!(await tabellenDa(admin))) {
+      await dateiAendern(admin, (d) => objectiveEntfernen(d, data.id));
+      return { ok: true };
+    }
+    const r = await admin.from("okr_objectives").delete().eq("id", data.id);
     pruefe(r);
     return { ok: true };
   });
@@ -304,6 +466,35 @@ export const keyResultSpeichernFn = createServerFn({ method: "POST" })
       "schreiben",
     );
     const admin = createServiceRoleClient();
+    if (!(await tabellenDa(admin))) {
+      const id = data.id ?? crypto.randomUUID();
+      const neu = await dateiAendern(admin, (d) =>
+        keyResultSetzen(d, {
+          id,
+          objectiveId: data.objectiveId,
+          titel: data.titel,
+          einheit: data.einheit as KeyResult["einheit"],
+          automatik: data.automatik as KeyResult["automatik"],
+          startwert: data.startwert,
+          zielwert: data.zielwert,
+          istwert: data.automatik ? null : data.istwert,
+          quartalsziele: data.quartalsziele,
+          verantwortlich: data.verantwortlich,
+          konfidenz: data.konfidenz,
+          notiz: data.notiz,
+        }),
+      );
+      const jahr = jahrVonObjective(neu, data.objectiveId);
+      if (jahr != null)
+        await jahreszielUebernehmen(
+          admin,
+          jahr,
+          data.automatik,
+          data.zielwert,
+          aufrufer.userId,
+        );
+      return { id };
+    }
     const objective = await admin
       .from("okr_objectives")
       .select("jahr")
@@ -340,19 +531,13 @@ export const keyResultSpeichernFn = createServerFn({ method: "POST" })
       pruefe(r);
       id = String(r.data!.id);
     }
-    // Automatisch gemessene Jahresziele gleich in die Übersicht übernehmen.
-    const kennzahl = alsJahresziel(
-      data.automatik as Parameters<typeof alsJahresziel>[0],
+    await jahreszielUebernehmen(
+      admin,
+      Number(objective.data!.jahr),
+      data.automatik,
+      data.zielwert,
+      aufrufer.userId,
     );
-    if (kennzahl) {
-      await admin.from("unternehmensziele").upsert({
-        jahr: Number(objective.data!.jahr),
-        kennzahl,
-        zielwert: data.zielwert,
-        gesetzt_von: aufrufer.userId === "cron" ? null : aufrufer.userId,
-        gesetzt_am: new Date().toISOString(),
-      });
-    }
     return { id };
   });
 
@@ -364,10 +549,12 @@ export const keyResultLoeschenFn = createServerFn({ method: "POST" })
   })
   .handler(async ({ data }): Promise<{ ok: true }> => {
     await pruefeAufrufer(data.supabaseAccessToken, "schreiben");
-    const r = await createServiceRoleClient()
-      .from("okr_key_results")
-      .delete()
-      .eq("id", data.id);
+    const admin = createServiceRoleClient();
+    if (!(await tabellenDa(admin))) {
+      await dateiAendern(admin, (d) => keyResultEntfernen(d, data.id));
+      return { ok: true };
+    }
+    const r = await admin.from("okr_key_results").delete().eq("id", data.id);
     pruefe(r);
     return { ok: true };
   });
@@ -391,7 +578,17 @@ export const keyResultIstFn = createServerFn({ method: "POST" })
   })
   .handler(async ({ data }): Promise<{ ok: true }> => {
     await pruefeAufrufer(data.supabaseAccessToken, "schreiben");
-    const r = await createServiceRoleClient()
+    const admin = createServiceRoleClient();
+    if (!(await tabellenDa(admin))) {
+      await dateiAendern(admin, (d) =>
+        keyResultAendern(d, data.id, {
+          istwert: data.istwert,
+          konfidenz: data.konfidenz,
+        }),
+      );
+      return { ok: true };
+    }
+    const r = await admin
       .from("okr_key_results")
       .update({
         istwert: data.istwert,
@@ -419,16 +616,29 @@ export const rueckblickSpeichernFn = createServerFn({ method: "POST" })
       data.supabaseAccessToken,
       "schreiben",
     );
-    const r = await createServiceRoleClient()
-      .from("okr_rueckblick")
-      .upsert({
-        jahr: data.jahr,
-        gut: data.gut,
-        schlecht: data.schlecht,
-        konsequenzen: data.konsequenzen,
-        geaendert_von: aufrufer.userId === "cron" ? null : aufrufer.userId,
-        geaendert_am: new Date().toISOString(),
-      });
+    const admin = createServiceRoleClient();
+    if (!(await tabellenDa(admin))) {
+      await dateiAendern(admin, (d) => ({
+        ...d,
+        rueckblick: {
+          ...d.rueckblick,
+          [String(data.jahr)]: {
+            gut: data.gut ?? "",
+            schlecht: data.schlecht ?? "",
+            konsequenzen: data.konsequenzen ?? "",
+          },
+        },
+      }));
+      return { ok: true };
+    }
+    const r = await admin.from("okr_rueckblick").upsert({
+      jahr: data.jahr,
+      gut: data.gut,
+      schlecht: data.schlecht,
+      konsequenzen: data.konsequenzen,
+      geaendert_von: aufrufer.userId === "cron" ? null : aufrufer.userId,
+      geaendert_am: new Date().toISOString(),
+    });
     pruefe(r);
     return { ok: true };
   });
@@ -461,13 +671,40 @@ export const okrVorlageEinfuegenFn = createServerFn({ method: "POST" })
       if (z.kennzahl in werte && Number.isFinite(n))
         werte[z.kennzahl as keyof typeof werte] = n;
     }
+    const vorlage = okrVorlage(werte);
+    if (!(await tabellenDa(admin))) {
+      await dateiAendern(admin, (d) => {
+        let neu = d;
+        for (const o of vorlage) {
+          const id = crypto.randomUUID();
+          neu = objectiveSetzen(neu, {
+            id,
+            jahr: data.jahr,
+            titel: o.titel,
+            beschreibung: o.beschreibung,
+            verantwortlich: o.verantwortlich,
+            themenfeld: o.themenfeld,
+          });
+          for (const kr of o.keyResults)
+            neu = keyResultSetzen(neu, {
+              ...kr,
+              id: crypto.randomUUID(),
+              objectiveId: id,
+              istwert: null,
+              konfidenz: null,
+              notiz: null,
+            });
+        }
+        return neu;
+      });
+      return { anzahl: vorlage.length };
+    }
     const vorhanden = await admin
       .from("okr_objectives")
       .select("id", { count: "exact", head: true })
       .eq("jahr", data.jahr);
     pruefe(vorhanden);
     const start = vorhanden.count ?? 0;
-    const vorlage = okrVorlage(werte);
     for (const [i, o] of vorlage.entries()) {
       const r = await admin
         .from("okr_objectives")
