@@ -74,11 +74,17 @@ export function readOauthStateOrigin(state: string): string | null {
  * Nur eigene Deployments dürfen den Autorisierungscode empfangen — sonst
  * könnte eine fremde Seite den gemeinsamen Callback für sich abgreifen.
  */
+/** Eigene Domains der App, die den Produktions-Callback mitnutzen. */
+const WEITERE_APP_ORIGINS = ["https://management.grenz-co.de"];
+
 export function istErlaubteOauthHerkunft(origin: string): boolean {
   if (SALESFORCE_PRODUCTION_ORIGIN && origin === SALESFORCE_PRODUCTION_ORIGIN) {
     return true;
   }
   if (typeof window !== "undefined" && origin === window.location.origin) {
+    return true;
+  }
+  if (WEITERE_APP_ORIGINS.includes(origin)) {
     return true;
   }
   try {
