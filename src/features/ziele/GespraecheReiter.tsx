@@ -5,6 +5,9 @@ import {
   CalendarCheck,
   Copy,
   ExternalLink,
+  FileText,
+  Paperclip,
+  X,
   Pencil,
   Plus,
   Rocket,
@@ -19,10 +22,12 @@ import { Karte } from "@/features/kennzahlen/bausteine";
 import { useAuth } from "@/hooks/useAuth";
 import { apiFehlermeldung } from "@/lib/apiFehlermeldung";
 import {
+  ANHANG_MAX_BYTES,
   artLabel,
   datumDe,
   offeneMassnahmen,
   protokollText,
+  type Anhang,
   type Gespraech,
   type GespraechArt,
 } from "@/lib/okr/gespraeche";
@@ -115,6 +120,66 @@ export function GespraecheReiter({
       toast.error(apiFehlermeldung(e));
     }
     setArbeitet(null);
+  }
+
+  async function anhangHochladen(g: Gespraech, datei: File) {
+    if (datei.size > ANHANG_MAX_BYTES) {
+      toast.error("Die Datei ist größer als 3 MB.");
+      return;
+    }
+    setArbeitet(g.id);
+    try {
+      const puffer = new Uint8Array(await datei.arrayBuffer());
+      let binaer = "";
+      for (let i = 0; i < puffer.length; i += 0x8000)
+        binaer += String.fromCharCode(...puffer.subarray(i, i + 0x8000));
+      const { anhangHochladenFn } =
+        await import("@/lib/okr/gespraeche-server-fn");
+      await anhangHochladenFn({
+        data: {
+          supabaseAccessToken: token,
+          gespraechId: g.id,
+          name: datei.name,
+          typ: datei.type,
+          base64: btoa(binaer),
+        },
+      });
+      toast.success("Anhang gespeichert");
+      neu();
+    } catch (e) {
+      toast.error(apiFehlermeldung(e));
+    }
+    setArbeitet(null);
+  }
+
+  async function anhangOeffnen(g: Gespraech, a: Anhang) {
+    // Fenster sofort öffnen, sonst blockiert der Browser das Pop-up nach dem await.
+    const fenster = window.open("about:blank", "_blank");
+    try {
+      const { anhangLinkFn } = await import("@/lib/okr/gespraeche-server-fn");
+      const r = await anhangLinkFn({
+        data: { supabaseAccessToken: token, gespraechId: g.id, pfad: a.pfad },
+      });
+      if (fenster) fenster.location.href = r.url;
+      else window.location.href = r.url;
+    } catch (e) {
+      fenster?.close();
+      toast.error(apiFehlermeldung(e));
+    }
+  }
+
+  async function anhangEntfernen(g: Gespraech, a: Anhang) {
+    if (!window.confirm(`Anhang „${a.name}“ entfernen?`)) return;
+    try {
+      const { anhangEntfernenFn } =
+        await import("@/lib/okr/gespraeche-server-fn");
+      await anhangEntfernenFn({
+        data: { supabaseAccessToken: token, gespraechId: g.id, pfad: a.pfad },
+      });
+      neu();
+    } catch (e) {
+      toast.error(apiFehlermeldung(e));
+    }
   }
 
   async function loeschen(g: Gespraech) {
@@ -363,6 +428,54 @@ export function GespraecheReiter({
                 ))}
               </div>
             ) : null}
+
+            <div className="flex flex-wrap items-center gap-2 text-sm">
+              {g.anhaenge.map((a) => (
+                <span
+                  key={a.pfad}
+                  className="inline-flex items-center gap-1 border border-hairline px-2 py-1"
+                >
+                  <button
+                    type="button"
+                    className="inline-flex items-center gap-1 text-[var(--gc-navy)] hover:underline"
+                    title={`${a.name} öffnen`}
+                    onClick={() => void anhangOeffnen(g, a)}
+                  >
+                    <FileText className="size-3.5" strokeWidth={1.5} />
+                    {a.name}
+                  </button>
+                  <span className="text-xs text-text-muted">
+                    {Math.max(1, Math.round(a.groesse / 1024))} KB
+                  </span>
+                  <button
+                    type="button"
+                    className="text-text-muted hover:text-danger print:hidden"
+                    aria-label={`${a.name} entfernen`}
+                    onClick={() => void anhangEntfernen(g, a)}
+                  >
+                    <X className="size-3.5" strokeWidth={1.5} />
+                  </button>
+                </span>
+              ))}
+              <label
+                className={cn(
+                  "inline-flex cursor-pointer items-center gap-1 text-xs text-text-muted hover:text-heading print:hidden",
+                  arbeitet === g.id && "pointer-events-none opacity-50",
+                )}
+              >
+                <Paperclip className="size-3.5" strokeWidth={1.5} />
+                {arbeitet === g.id ? "Lädt hoch…" : "Datei anhängen"}
+                <input
+                  type="file"
+                  className="hidden"
+                  onChange={(e) => {
+                    const datei = e.target.files?.[0];
+                    e.target.value = "";
+                    if (datei) void anhangHochladen(g, datei);
+                  }}
+                />
+              </label>
+            </div>
 
             {aufgeklappt ? (
               <div className="grid gap-4 text-sm lg:grid-cols-2">

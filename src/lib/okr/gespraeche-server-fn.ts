@@ -11,6 +11,9 @@ import {
 
 import { OKR_DATEI_BUCKET } from "./datei";
 import {
+  ANHANG_MAX_BYTES,
+  anhangDateiname,
+  anhangOrdner,
   artLabel,
   datumDe,
   GESPRAECHE_DATEI_PFAD,
@@ -20,6 +23,7 @@ import {
   gespraechSetzen,
   massnahmeAendern,
   sortiert,
+  type Anhang,
   type Gespraech,
   type GespraecheDatei,
   type GespraecheDto,
@@ -31,7 +35,7 @@ type Admin = ReturnType<typeof createServiceRoleClient>;
 
 const TABELLE = "okr_gespraeche";
 const SPALTEN =
-  "id, datum, art, titel, teilnehmer, agenda, notizen, entscheidungen, massnahmen, objective_ids, geaendert_am";
+  "id, datum, art, titel, teilnehmer, agenda, notizen, entscheidungen, massnahmen, objective_ids, anhaenge, geaendert_am";
 
 function fehlt(message: string): boolean {
   return (
@@ -80,6 +84,7 @@ function zeile(g: Gespraech) {
     entscheidungen: g.entscheidungen,
     massnahmen: g.massnahmen,
     objective_ids: g.objectiveIds,
+    anhaenge: g.anhaenge,
     geaendert_am: g.geaendertAm,
   };
 }
@@ -187,8 +192,15 @@ export const gespraechSpeichernFn = createServerFn({ method: "POST" })
       data.supabaseAccessToken,
       "schreiben",
     );
-    const g = { ...data.gespraech, geaendertAm: new Date().toISOString() };
-    await speichern(createServiceRoleClient(), g, aufrufer.userId);
+    const admin = createServiceRoleClient();
+    // Anhänge verwaltet nur der Server; vorhandene beim Bearbeiten behalten.
+    const alt = await einesLaden(admin, data.gespraech.id).catch(() => null);
+    const g = {
+      ...data.gespraech,
+      anhaenge: alt?.anhaenge ?? [],
+      geaendertAm: new Date().toISOString(),
+    };
+    await speichern(admin, g, aufrufer.userId);
     return { id: g.id };
   });
 
@@ -201,6 +213,11 @@ export const gespraechLoeschenFn = createServerFn({ method: "POST" })
   .handler(async ({ data }): Promise<{ ok: true }> => {
     await pruefeAufrufer(data.supabaseAccessToken, "schreiben");
     const admin = createServiceRoleClient();
+    const alt = await einesLaden(admin, data.id).catch(() => null);
+    if (alt?.anhaenge.length)
+      await admin.storage
+        .from(OKR_DATEI_BUCKET)
+        .remove(alt.anhaenge.map((a) => a.pfad));
     if (!(await tabelleDa(admin))) {
       const d = (await dateiLaden(admin)) ?? { gespraeche: [] };
       await dateiSpeichern(admin, gespraechEntfernen(d, data.id));
@@ -307,4 +324,111 @@ export const massnahmeNachTrelloFn = createServerFn({ method: "POST" })
       aufrufer.userId,
     );
     return { url };
+  });
+
+// ---------- Anhänge ----------
+
+export const anhangHochladenFn = createServerFn({ method: "POST" })
+  .validator((data: unknown) => {
+    const d = (data ?? {}) as Record<string, unknown>;
+    const gespraechId = idAus(d.gespraechId);
+    if (!gespraechId) throw new Error("Gesprächsnotiz fehlt.");
+    const name = typeof d.name === "string" ? d.name.trim().slice(0, 300) : "";
+    if (!name) throw new Error("Dateiname fehlt.");
+    const base64 = typeof d.base64 === "string" ? d.base64 : "";
+    if (!base64) throw new Error("Datei ist leer.");
+    if (base64.length > Math.ceil((ANHANG_MAX_BYTES * 4) / 3) + 8)
+      throw new Error("Datei ist größer als 3 MB.");
+    const typ =
+      typeof d.typ === "string" && d.typ
+        ? d.typ.slice(0, 200)
+        : "application/octet-stream";
+    return {
+      supabaseAccessToken: tokenAus(data),
+      gespraechId,
+      name,
+      typ,
+      base64,
+    };
+  })
+  .handler(async ({ data }): Promise<{ anhang: Anhang }> => {
+    const aufrufer = await pruefeAufrufer(
+      data.supabaseAccessToken,
+      "schreiben",
+    );
+    const admin = createServiceRoleClient();
+    const g = await einesLaden(admin, data.gespraechId);
+    const bytes = Buffer.from(data.base64, "base64");
+    if (!bytes.length || bytes.length > ANHANG_MAX_BYTES)
+      throw new Error("Datei ist leer oder größer als 3 MB.");
+    const pfad = `${anhangOrdner(g.id)}/${Date.now()}-${anhangDateiname(data.name)}`;
+    const up = await admin.storage
+      .from(OKR_DATEI_BUCKET)
+      .upload(pfad, bytes, { contentType: data.typ, upsert: false });
+    if (up.error)
+      throw new Error(
+        `Anhang konnte nicht gespeichert werden: ${up.error.message}`,
+      );
+    const jetzt = new Date().toISOString();
+    const anhang: Anhang = {
+      pfad,
+      name: data.name,
+      groesse: bytes.length,
+      typ: data.typ,
+      hochgeladenAm: jetzt,
+    };
+    await speichern(
+      admin,
+      { ...g, anhaenge: [...g.anhaenge, anhang], geaendertAm: jetzt },
+      aufrufer.userId,
+    );
+    return { anhang };
+  });
+
+function anhangEingabe(data: unknown) {
+  const d = (data ?? {}) as Record<string, unknown>;
+  const gespraechId = idAus(d.gespraechId);
+  const pfad = typeof d.pfad === "string" ? d.pfad : "";
+  if (!gespraechId || !pfad) throw new Error("Anhang fehlt.");
+  return { supabaseAccessToken: tokenAus(data), gespraechId, pfad };
+}
+
+/** Kurzlebiger Download-Link für einen Anhang. */
+export const anhangLinkFn = createServerFn({ method: "POST" })
+  .validator(anhangEingabe)
+  .handler(async ({ data }): Promise<{ url: string }> => {
+    await pruefeAufrufer(data.supabaseAccessToken);
+    const admin = createServiceRoleClient();
+    const g = await einesLaden(admin, data.gespraechId);
+    const a = g.anhaenge.find((x) => x.pfad === data.pfad);
+    if (!a) throw new Error("Anhang nicht gefunden.");
+    const r = await admin.storage
+      .from(OKR_DATEI_BUCKET)
+      .createSignedUrl(a.pfad, 600, { download: a.name });
+    if (r.error || !r.data) throw new Error(r.error?.message ?? "Kein Link.");
+    return { url: r.data.signedUrl };
+  });
+
+export const anhangEntfernenFn = createServerFn({ method: "POST" })
+  .validator(anhangEingabe)
+  .handler(async ({ data }): Promise<{ ok: true }> => {
+    const aufrufer = await pruefeAufrufer(
+      data.supabaseAccessToken,
+      "schreiben",
+    );
+    const admin = createServiceRoleClient();
+    const g = await einesLaden(admin, data.gespraechId);
+    if (!g.anhaenge.some((x) => x.pfad === data.pfad))
+      throw new Error("Anhang nicht gefunden.");
+    await admin.storage.from(OKR_DATEI_BUCKET).remove([data.pfad]);
+    await speichern(
+      admin,
+      {
+        ...g,
+        anhaenge: g.anhaenge.filter((x) => x.pfad !== data.pfad),
+        geaendertAm: new Date().toISOString(),
+      },
+      aufrufer.userId,
+    );
+    return { ok: true };
   });

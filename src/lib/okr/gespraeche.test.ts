@@ -142,3 +142,23 @@ describe("Datei und Maßnahmen", () => {
     expect(t).toContain("[x] erledigt");
   });
 });
+
+describe("Anhänge", () => {
+  it("übernimmt nur Anhänge im OKR-Ordner und säubert Dateinamen", async () => {
+    const { anhangDateiname } = await import("./gespraeche");
+    const g = gespraechAus(
+      {
+        datum: "2026-12-15",
+        anhaenge: [
+          { pfad: "okr/gespraeche/x/1-a.docx", name: "a.docx", groesse: 10 },
+          { pfad: "anderswo/b.pdf", name: "b.pdf" },
+        ],
+      },
+      JETZT,
+    );
+    expect(g.anhaenge.map((a) => a.name)).toEqual(["a.docx"]);
+    expect(anhangDateiname("Kick-off 2027 Gesprächsvorbereitung.docx")).toBe(
+      "Kick-off_2027_Gesprachsvorbereitung.docx",
+    );
+  });
+});

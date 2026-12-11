@@ -32,6 +32,46 @@ export type Massnahme = {
   trelloUrl: string | null;
 };
 
+export type Anhang = {
+  /** Pfad im Storage-Bucket „dokumente“. */
+  pfad: string;
+  name: string;
+  groesse: number;
+  typ: string;
+  hochgeladenAm: string;
+};
+
+/** Höchstgröße je Anhang (Upload läuft über eine Server-Funktion). */
+export const ANHANG_MAX_BYTES = 3 * 1024 * 1024;
+
+export function anhangOrdner(gespraechId: string): string {
+  return `okr/gespraeche/${gespraechId}`;
+}
+
+export function anhangDateiname(name: string): string {
+  const t = name
+    .normalize("NFKD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/[^A-Za-z0-9._-]+/g, "_")
+    .replace(/^_+|_+$/g, "")
+    .slice(-120);
+  return t || "datei";
+}
+
+function anhangAus(wert: unknown): Anhang | null {
+  const a = (wert ?? {}) as Record<string, unknown>;
+  const pfad = text(a.pfad, 400);
+  const name = text(a.name, 300);
+  if (!pfad || !name || !pfad.startsWith("okr/gespraeche/")) return null;
+  return {
+    pfad,
+    name,
+    groesse: Number(a.groesse) || 0,
+    typ: text(a.typ, 200) ?? "application/octet-stream",
+    hochgeladenAm: typeof a.hochgeladenAm === "string" ? a.hochgeladenAm : "",
+  };
+}
+
 export type Gespraech = {
   id: string;
   /** YYYY-MM-DD */
@@ -45,6 +85,7 @@ export type Gespraech = {
   massnahmen: Massnahme[];
   /** Objectives, um die es ging (optional). */
   objectiveIds: string[];
+  anhaenge: Anhang[];
   geaendertAm: string;
 };
 
@@ -170,6 +211,10 @@ export function gespraechAus(wert: unknown, jetzt: string): Gespraech {
     objectiveIds: (Array.isArray(g.objectiveIds) ? g.objectiveIds : [])
       .map(uuid)
       .filter((x): x is string => !!x),
+    anhaenge: (Array.isArray(g.anhaenge) ? g.anhaenge : [])
+      .map(anhangAus)
+      .filter((a): a is Anhang => !!a)
+      .slice(0, 50),
     geaendertAm: typeof g.geaendertAm === "string" ? g.geaendertAm : jetzt,
   };
 }
@@ -291,6 +336,8 @@ export function protokollText(
     .map((id) => namen.objectives.get(id))
     .filter(Boolean);
   if (bezug.length) z.push(`Bezug: ${bezug.join("; ")}`);
+  if (g.anhaenge.length)
+    z.push(`Anhänge: ${g.anhaenge.map((a) => a.name).join(", ")}`);
   if (g.agenda) z.push("", "AGENDA", g.agenda);
   if (g.notizen) z.push("", "NOTIZEN", g.notizen);
   if (g.entscheidungen.length)
