@@ -1,7 +1,7 @@
 /** Dialog zum Anlegen und Bearbeiten einer Gesprächsnotiz (Kick-off, OKR-Check, Quartalsreview). */
 
 import { useEffect, useState } from "react";
-import { Loader2, Plus, X } from "lucide-react";
+import { Loader2, Paperclip, Plus, X } from "lucide-react";
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
@@ -36,6 +36,8 @@ import {
 } from "@/lib/okr/gespraeche";
 import type { Objective } from "@/lib/okr/typen";
 import { cn } from "@/lib/utils";
+
+import { anhangHochladen } from "./anhang";
 
 function Feld({
   label,
@@ -135,12 +137,14 @@ export function GespraechDialog({
     formularAus(gespraech, neueArt, heute),
   );
   const [titelVonHand, setTitelVonHand] = useState(false);
+  const [dateien, setDateien] = useState<File[]>([]);
   const [speichert, setSpeichert] = useState(false);
 
   useEffect(() => {
     if (!offen) return;
     setF(formularAus(gespraech, neueArt, heute));
     setTitelVonHand(!!gespraech);
+    setDateien([]);
   }, [offen, gespraech, neueArt, heute]);
 
   const setze = (teil: Partial<Formular>) => setF((x) => ({ ...x, ...teil }));
@@ -185,7 +189,7 @@ export function GespraechDialog({
     try {
       const { gespraechSpeichernFn } =
         await import("@/lib/okr/gespraeche-server-fn");
-      await gespraechSpeichernFn({
+      const r = await gespraechSpeichernFn({
         data: {
           supabaseAccessToken: session?.access_token ?? "",
           gespraech: {
@@ -202,7 +206,20 @@ export function GespraechDialog({
           },
         },
       });
-      toast.success("Gesprächsnotiz gespeichert");
+      const fehler: string[] = [];
+      for (const d of dateien) {
+        try {
+          await anhangHochladen(session?.access_token ?? "", r.id, d);
+        } catch (e) {
+          fehler.push(apiFehlermeldung(e));
+        }
+      }
+      if (fehler.length) toast.error(fehler.join(" "));
+      toast.success(
+        dateien.length > fehler.length
+          ? "Gesprächsnotiz und Anhänge gespeichert"
+          : "Gesprächsnotiz gespeichert",
+      );
       onGespeichert();
     } catch (e) {
       toast.error(apiFehlermeldung(e));
@@ -298,6 +315,49 @@ export function GespraechDialog({
               </div>
             </Feld>
           ) : null}
+
+          <Feld
+            label="Anhänge"
+            hinweis={
+              gespraech?.anhaenge.length
+                ? `Bereits angehängt: ${gespraech.anhaenge.map((a) => a.name).join(", ")}. Weitere Dateien hier wählen (je max. 3 MB).`
+                : "Z. B. Gesprächsvorbereitung oder Präsentation, je max. 3 MB. Wird beim Speichern hochgeladen."
+            }
+          >
+            <div className="flex flex-wrap items-center gap-2">
+              {dateien.map((d, i) => (
+                <span
+                  key={`${d.name}-${i}`}
+                  className="inline-flex items-center gap-1 border border-hairline px-2 py-1 text-xs"
+                >
+                  {d.name}
+                  <button
+                    type="button"
+                    aria-label={`${d.name} entfernen`}
+                    onClick={() =>
+                      setDateien((x) => x.filter((_, j) => j !== i))
+                    }
+                  >
+                    <X className="size-3" strokeWidth={1.5} />
+                  </button>
+                </span>
+              ))}
+              <label className="inline-flex h-8 cursor-pointer items-center gap-1.5 border border-hairline px-3 text-xs font-medium text-heading hover:bg-surface-muted">
+                <Paperclip className="size-4" strokeWidth={1.5} />
+                Datei anhängen
+                <input
+                  type="file"
+                  multiple
+                  className="hidden"
+                  onChange={(e) => {
+                    const neu = Array.from(e.target.files ?? []);
+                    e.target.value = "";
+                    setDateien((x) => [...x, ...neu]);
+                  }}
+                />
+              </label>
+            </div>
+          </Feld>
 
           <Feld label="Agenda">
             <Textarea

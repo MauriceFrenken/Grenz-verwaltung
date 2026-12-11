@@ -22,7 +22,6 @@ import { Karte } from "@/features/kennzahlen/bausteine";
 import { useAuth } from "@/hooks/useAuth";
 import { apiFehlermeldung } from "@/lib/apiFehlermeldung";
 import {
-  ANHANG_MAX_BYTES,
   artLabel,
   datumDe,
   offeneMassnahmen,
@@ -34,6 +33,7 @@ import {
 import type { Objective } from "@/lib/okr/typen";
 import { cn } from "@/lib/utils";
 
+import { anhangHochladen } from "./anhang";
 import { useLaden } from "./daten";
 import { GespraechDialog } from "./GespraechDialog";
 
@@ -122,28 +122,10 @@ export function GespraecheReiter({
     setArbeitet(null);
   }
 
-  async function anhangHochladen(g: Gespraech, datei: File) {
-    if (datei.size > ANHANG_MAX_BYTES) {
-      toast.error("Die Datei ist größer als 3 MB.");
-      return;
-    }
+  async function anhangHochladenFuer(g: Gespraech, datei: File) {
     setArbeitet(g.id);
     try {
-      const puffer = new Uint8Array(await datei.arrayBuffer());
-      let binaer = "";
-      for (let i = 0; i < puffer.length; i += 0x8000)
-        binaer += String.fromCharCode(...puffer.subarray(i, i + 0x8000));
-      const { anhangHochladenFn } =
-        await import("@/lib/okr/gespraeche-server-fn");
-      await anhangHochladenFn({
-        data: {
-          supabaseAccessToken: token,
-          gespraechId: g.id,
-          name: datei.name,
-          typ: datei.type,
-          base64: btoa(binaer),
-        },
-      });
+      await anhangHochladen(token, g.id, datei);
       toast.success("Anhang gespeichert");
       neu();
     } catch (e) {
@@ -459,11 +441,11 @@ export function GespraecheReiter({
               ))}
               <label
                 className={cn(
-                  "inline-flex cursor-pointer items-center gap-1 text-xs text-text-muted hover:text-heading print:hidden",
+                  "inline-flex h-8 cursor-pointer items-center gap-1.5 border border-hairline px-3 text-xs font-medium text-heading hover:bg-surface-muted print:hidden",
                   arbeitet === g.id && "pointer-events-none opacity-50",
                 )}
               >
-                <Paperclip className="size-3.5" strokeWidth={1.5} />
+                <Paperclip className="size-4" strokeWidth={1.5} />
                 {arbeitet === g.id ? "Lädt hoch…" : "Datei anhängen"}
                 <input
                   type="file"
@@ -471,7 +453,7 @@ export function GespraecheReiter({
                   onChange={(e) => {
                     const datei = e.target.files?.[0];
                     e.target.value = "";
-                    if (datei) void anhangHochladen(g, datei);
+                    if (datei) void anhangHochladenFuer(g, datei);
                   }}
                 />
               </label>
