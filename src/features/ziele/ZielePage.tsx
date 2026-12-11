@@ -17,6 +17,7 @@ import { useAuth } from "@/hooks/useAuth";
 import { jahresanteil as anteilVomJahr } from "@/lib/ziele/typen";
 
 import { AbgleichReiter } from "./AbgleichReiter";
+import { GespraecheReiter } from "./GespraecheReiter";
 import {
   istWerte,
   ladeKennzahlen,
@@ -29,7 +30,7 @@ import {
 } from "./daten";
 import { OkrReiter } from "./OkrReiter";
 
-export const ZIELE_REITER = ["okr", "abgleich"] as const;
+export const ZIELE_REITER = ["okr", "abgleich", "gespraeche"] as const;
 export type ZieleReiter = (typeof ZIELE_REITER)[number];
 
 export function ZielePage({
@@ -68,7 +69,7 @@ export function ZielePage({
     <>
       <PageHeader
         titel="Ziele & OKR"
-        beschreibung="Objectives & Key Results von Grenz & Co. und der Abgleich mit den Jahreszielen"
+        beschreibung="Objectives & Key Results von Grenz & Co., Abgleich mit den Jahreszielen und Gesprächsnotizen der OKR-Checks"
       />
       <PageWrapper>
         <Tabs value={reiter} onValueChange={(v) => gehe(v as ZieleReiter)}>
@@ -76,6 +77,7 @@ export function ZielePage({
             <TabsList>
               <TabsTrigger value="okr">OKR {okrJahr}</TabsTrigger>
               <TabsTrigger value="abgleich">Abgleich Ziele {jahr}</TabsTrigger>
+              <TabsTrigger value="gespraeche">Gesprächsnotizen</TabsTrigger>
             </TabsList>
             {reiter === "okr" ? (
               <Select
@@ -120,6 +122,17 @@ export function ZielePage({
               okr={okrLaufend.daten}
               onZuOkr={() => gehe("okr", jahr + 1)}
               onGeaendert={neu}
+            />
+          </TabsContent>
+          <TabsContent value="gespraeche" className="mt-4">
+            <GespraecheReiter
+              heute={heute}
+              objectives={[
+                ...(okr.daten?.jahr === okrJahr ? okr.daten.objectives : []),
+                ...(okrJahr !== jahr
+                  ? (okrLaufend.daten?.objectives ?? [])
+                  : []),
+              ]}
             />
           </TabsContent>
         </Tabs>
